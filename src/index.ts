@@ -144,8 +144,12 @@ class QueryBuilder<T = Record<string, unknown>> {
       return { data: null, error: buildError(text, String(res.status)) };
     }
 
-    const json = await res.json();
-    const rows: T[] = (json.results ?? json.data ?? []).map(
+    const json = (await res.json()) as Record<string, unknown>;
+    const rawRows = (json.results ?? json.data ?? []) as Record<
+      string,
+      unknown
+    >[];
+    const rows: T[] = rawRows.map(
       (item: Record<string, unknown>) => this._normalizeRow(item) as T
     );
     return { data: rows, error: null };
@@ -219,10 +223,12 @@ class QueryBuilder<T = Record<string, unknown>> {
 export class ZeroDBSupabaseAdapter {
   private _baseUrl: string;
   private _apiKey: string;
+  private _projectId: string;
 
   constructor(config: ZeroDBConfig) {
     this._apiKey = config.apiKey;
     this._baseUrl = config.url ?? DEFAULT_BASE_URL;
+    this._projectId = config.projectId ?? 'default';
   }
 
   /**
@@ -254,7 +260,7 @@ export class ZeroDBSupabaseAdapter {
     params?: Record<string, unknown>
   ): Promise<SupabaseCompatResponse<MatchResult[]>> {
     if (fn === 'match_documents') {
-      return this._matchDocuments(params as MatchDocumentsParams);
+      return this._matchDocuments(params as unknown as MatchDocumentsParams);
     }
     // Passthrough for unknown RPC functions — return a clear error
     return {
@@ -282,22 +288,34 @@ export class ZeroDBSupabaseAdapter {
         body.filter = params.filter;
       }
 
-      const res = await fetch(`${this._baseUrl}/vectors/search`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this._apiKey}`,
-        },
-        body: JSON.stringify(body),
-      });
+      const res = await fetch(
+        `${this._baseUrl}/zerodb/${this._projectId}/database/vectors/search`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this._apiKey}`,
+          },
+          body: JSON.stringify(body),
+        }
+      );
 
       if (!res.ok) {
         const text = await res.text();
         return { data: null, error: buildError(text, String(res.status)) };
       }
 
-      const json = await res.json();
-      const results: MatchResult[] = (json.results ?? []).map(
+      const json = (await res.json()) as Record<string, unknown>;
+      // POST .../database/vectors/search returns the backend's
+      // VectorSearchResult shape: { vectors: [...], total_count }.
+      // `results` is kept only as a defensive fallback for older/alternate
+      // deployments that may still echo the embeddings/search shape — the
+      // real `vectors` key MUST be checked first (AINative-Studio/core#11348).
+      const matches = (json.vectors ?? json.results ?? []) as Record<
+        string,
+        unknown
+      >[];
+      const results: MatchResult[] = matches.map(
         (item: Record<string, unknown>) => ({
           id: item.id as string,
           content:
