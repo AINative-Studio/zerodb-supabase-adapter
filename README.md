@@ -64,6 +64,7 @@ await supabase.from('documents').delete().eq('id', 'doc-1')
 const supabase = createZeroDBClient({
   apiKey: 'zdb_...',              // required
   url: 'https://...',             // optional: custom ZeroDB base URL
+  projectId: 'your-project-id',   // required for rpc('match_documents', ...)
 })
 ```
 

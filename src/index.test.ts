@@ -93,6 +93,70 @@ describe('rpc match_documents', () => {
     expect(body.top_k).toBe(10);
     expect(body.min_score).toBeUndefined();
   });
+
+  // Regression test for AINative-Studio/core#11341.
+  //
+  // The real backend route POST /{project_id}/database/vectors/search
+  // returns the Pydantic VectorSearchResult shape:
+  //   { vectors: [...], total_count: number, search_time_ms: number }
+  // NOT { results: [...] }. That `results` key belongs to the sibling
+  // endpoint POST /{project_id}/embeddings/search (SemanticSearchResponse:
+  // { results: [...], total_results: number }).
+  //
+  // Mocking the response as { results } (as the older tests above do)
+  // hides the bug, because that happens to be the shape the buggy code
+  // reads from -- it is not the shape the real endpoint returns.
+  it('parses the real vectors/search response shape ({ vectors, total_count })', async () => {
+    const vectors = [
+      {
+        id: 'doc-1',
+        score: 0.92,
+        metadata: { content: 'hello world' },
+        values: [],
+      },
+      {
+        id: 'doc-2',
+        score: 0.85,
+        metadata: { content: 'foo bar' },
+        values: [],
+      },
+    ];
+    mockFetch.mockReturnValueOnce(
+      mockOk({ vectors, total_count: 2, search_time_ms: 4.2 })
+    );
+
+    const supabase = createZeroDBClient({ apiKey: 'zdb_test' });
+    const { data, error } = await supabase.rpc('match_documents', {
+      query_embedding: [0.1, 0.2, 0.3],
+      match_count: 5,
+    });
+
+    expect(error).toBeNull();
+    expect(data).not.toBeNull();
+    expect(data).toHaveLength(2);
+    expect(data![0].id).toBe('doc-1');
+    expect(data![0].similarity).toBe(0.92);
+    expect(data![0].content).toBe('hello world');
+  });
+
+  // Regression test for AINative-Studio/core#11341 (URL path).
+  //
+  // The real backend only serves this route under the /database/ segment:
+  //   /api/v1/public/zerodb/{project_id}/database/vectors/search
+  // A URL missing "/database/" or the project id 404s silently against
+  // the real backend.
+  it('posts to the {project_id}/database/vectors/search path', async () => {
+    mockFetch.mockReturnValueOnce(mockOk({ vectors: [], total_count: 0, search_time_ms: 0.1 }));
+
+    const supabase = createZeroDBClient({
+      apiKey: 'zdb_test',
+      projectId: 'proj-123',
+    });
+    await supabase.rpc('match_documents', { query_embedding: [0.1] });
+
+    const [url] = mockFetch.mock.calls[0];
+    expect(url).toContain('/proj-123/database/vectors/search');
+  });
 });
 
 describe('from().upsert()', () => {
